@@ -93,7 +93,8 @@ Start with `rev_stats/report.md`; all tables are CSV files next to it.
 
 ```
 pip install pandas numpy matplotlib
+python loso_variants_vs_baseline.py --stats rev_stats   # writes rev_stats/loso_variants_vs_majority.csv
 python make_tables_rev.py  --stats rev_stats --probes rev_out/probes --out tables
 python make_figures_rev.py --stats rev_stats --probes rev_out/probes --out figures
 ```
-`make_tables_rev.py` writes Tables 1 and 2 and Supplementary Tables S2 to S9; `make_figures_rev.py` writes Figs. 3, 4 and 5 (`fig6_probes.pdf`) and Supplementary Fig. S5. Tables and figures marked "original protocol" in the manuscript come from `analysis/make_tables.py` and `analysis/make_figures.py`.
+`loso_variants_vs_baseline.py` compares every LOSO sensitivity configuration with the majority-class baseline (needed by Supplementary Table S6). `make_tables_rev.py` writes Tables 1 and 2 and Supplementary Tables S2 to S9; `make_figures_rev.py` writes Figs. 3, 4 and 5 (`fig6_probes.pdf`) and Supplementary Fig. S5. Tables and figures marked "original protocol" in the manuscript come from `analysis/make_tables.py` and `analysis/make_figures.py`.

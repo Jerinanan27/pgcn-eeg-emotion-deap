@@ -21,6 +21,11 @@ def f3(x):
     return "--" if pd.isna(x) else f"${x:.3f}$"
 
 
+def fp(p):
+    """p-value for a table cell: three decimals, or <0.001."""
+    return "<0.001" if p < 0.0005 else f"{p:.3f}"
+
+
 def star(p):
     if pd.isna(p):
         return ""
@@ -86,7 +91,7 @@ def write_main(S, P, out):
     body = table_main(S, P, out, "trial")
     tex = r"""\begin{table}[t]
 \centering
-\caption{Trial-level balanced accuracy (mean $\pm$ SD over the 22 participants with facial video). Each trial's prediction is the class with the highest mean probability over its 29 windows. Within participants, every trial was tested once in each of three repeats of stratified 5-fold cross-validation, and each participant's score is the mean over repeats; under leave-one-subject-out, models were trained on 17 and selected on 4 other participants and tested on all 40 trials of the held-out participant. All 22 participants have every class of every task among their 40 ratings, so the majority-class baseline scores 0.50 (binary tasks) or 0.25 (quadrant) except where the within-participant majority class changes between folds. EEG features under leave-one-subject-out were z-scored with each participant's own 40-trial statistics without labels. Asterisks: model differs from the majority baseline (two-sided Wilcoxon signed-rank test over participants, Benjamini-Hochberg corrected within each protocol across models and tasks; $^{*}p_{\mathrm{BH}}<0.05$, $^{**}p_{\mathrm{BH}}<0.01$). Window-level results: Supplementary Table~\ref{tab:s_window}.}
+\caption{Trial-level balanced accuracy (mean $\pm$ SD over the 22 participants with facial video). Each trial's prediction is the class with the highest mean probability over its 29 windows. Within participants, every trial was tested once in each of three repeats of stratified 5-fold cross-validation, and each participant's score is the mean over repeats; under leave-one-subject-out, models were trained on 17 and selected on 4 other participants and tested on all 40 trials of the held-out participant. Majority-class baseline: within participants, the most frequent class of each fold's training and validation trials, which can differ slightly from 0.50 or 0.25 because the majority changes between folds; under leave-one-subject-out, a constant-class prediction, which scores exactly 0.50 (binary tasks) or 0.25 (quadrant) because all 22 participants have every class of every task among their 40 ratings. EEG features under leave-one-subject-out were z-scored with each participant's own 40-trial statistics without labels. Asterisks: model differs from the majority baseline (two-sided Wilcoxon signed-rank test over participants, Benjamini-Hochberg corrected within each protocol across models and tasks; $^{*}p_{\mathrm{BH}}<0.05$, $^{**}p_{\mathrm{BH}}<0.01$). Window-level results: Supplementary Table~S2.}
 \label{tab:main}
 \footnotesize
 \setlength{\tabcolsep}{2pt}
@@ -123,7 +128,7 @@ def cell(r):
     if r is None:
         return "-- & --"
     return (f"${r['mean_diff']:.3f}$ (${r['ci_lo']:.3f}$, ${r['ci_hi']:.3f}$) & "
-            f"${r['p_bh']:.3f}{star(r['p_bh'])}$")
+            f"${fp(r['p_bh'])}{star(r['p_bh'])}$")
 
 
 def write_modality(S, P, out, level="trial"):
@@ -205,40 +210,60 @@ def write_loso_variants(S, P, stats, out):
     ep = pd.read_csv(Path(stats) / "selected_epochs.csv")
     cal = pd.read_csv(Path(stats) / "loso_calibration_subsets_raw.csv")
     cal = cal[cal.complete]
-    rows = [("EEG-only, own 40 trials, balanced loss (primary)", L0, "eeg"),
-            ("EEG-only, own 40 trials, unweighted loss", "trans_unw_p22_full_orig", "eeg"),
-            ("EEG-only, source-pooled statistics (inductive)", "induct_bal_p22_full_orig", "eeg"),
-            ("Early fusion, own 40 trials", L0, "early"),
-            ("Late fusion, own 40 trials", L0, "late"),
-            ("Late fusion, source-pooled statistics (inductive)", "induct_bal_p22_full_orig", "late"),
-            ("Video-only (no EEG normalisation)", LV, "video")]
+    V = pd.read_csv(Path(stats) / "loso_variants_vs_majority.csv")   # loso_variants_vs_baseline.py
+    PB = P[P.family == "loso_vs_majority_trial"]
+
+    def min_p(model, tag, config=None):
+        if config is None:
+            x = PB[PB.a == f"{model}@{tag}"]
+        else:
+            x = V[V.config == config]
+        return "--" if x.empty else f"${fp(x.p_bh.min())}$"
+
+    IND = "induct_bal_p22_full_orig"
+    rows = [("EEG-only, own 40 trials, balanced loss (primary)", L0, "eeg", None),
+            ("EEG-only, own 40 trials, unweighted loss", "trans_unw_p22_full_orig", "eeg", "EEG-only, unweighted loss"),
+            ("EEG-only, source-pooled statistics (inductive)", IND, "eeg", "EEG-only, inductive"),
+            ("Early fusion, own 40 trials", L0, "early", None),
+            ("Late fusion, own 40 trials", L0, "late", None),
+            ("Late fusion, source-pooled statistics (inductive)", IND, "late", "Late fusion, inductive"),
+            ("Video-only (no EEG normalisation)", LV, "video", None),
+            ("Linear EEG, own 40 trials", L0, "lin_eeg", None),
+            ("Linear EEG, source-pooled statistics (inductive)", IND, "lin_eeg", "Linear EEG, inductive")]
     lines = []
-    for name, tag, model in rows:
+    for name, tag, model, cfg in rows:
         cells = [name]
         for t in TASKS:
             m, sd, n = msd(S, "loso", tag, model, t)
             cells.append(f"${m:.3f}$")
         x = ph[(ph.protocol == "loso") & (ph.tag == tag) & (ph.model == model) & (ph.level == "window")]
-        share = "/".join(f"{x[x.task == t].share_pred_high.values[0]:.2f}" for t in ("val", "aro", "dom", "lik"))
-        e = ep[(ep.protocol == "loso") & (ep.tag == tag) & (ep.model == model)].iloc[0]
-        cells += [share, f"{e.best_epoch_median:.0f} ({e.best_epoch_q25:.0f}--{e.best_epoch_q75:.0f})"]
+        share = ("/".join(f"{x[x.task == t].share_pred_high.values[0]:.2f}" for t in ("val", "aro", "dom", "lik"))
+                 if not x.empty else "--")
+        e = ep[(ep.protocol == "loso") & (ep.tag == tag) & (ep.model == model)]
+        ept = (f"{e.best_epoch_median.iloc[0]:.0f} ({e.best_epoch_q25.iloc[0]:.0f}--{e.best_epoch_q75.iloc[0]:.0f})"
+               if not e.empty else "--")
+        cells += [share, ept, min_p(model, tag, cfg)]
         lines.append(" & ".join(cells) + r"\\")
     lines.append(r"\midrule")
-    lines.append(r"\multicolumn{8}{l}{\textit{Label-free random calibration subsets (EEG-only, primary model; 10 subsets of 28 trials)}}\\")
-    for lab, col in (("Scored on all 40 trials", "ba_all40"), ("Scored on the 12 non-calibration trials", "ba_noncalib")):
-        x = cal[(cal.tag == L0) & (cal.model == "eeg")].groupby(["task", "subject"])[col].mean().groupby("task").mean()
-        lines.append(" & ".join([lab] + [f"${x[t]:.3f}$" for t in TASKS] + ["", ""]) + r"\\")
+    lines.append(r"\multicolumn{9}{l}{\textit{Trained primary models, target re-normalised with 10 label-free random 28-trial subsets}}\\")
+    MN = {"eeg": "EEG-only", "early": "Early fusion", "late": "Late fusion"}
+    for m in ("eeg", "early", "late"):
+        for lab, col, cl in (("all 40 trials", "ba_all40", "all 40 trials"),
+                             ("12 non-calibration trials", "ba_noncalib", "12 non-calibration trials")):
+            x = cal[(cal.tag == L0) & (cal.model == m)].groupby(["task", "subject"])[col].mean().groupby("task").mean()
+            lines.append(" & ".join([f"{MN[m]}, scored on {lab}"] + [f"${x[t]:.3f}$" for t in TASKS] +
+                                    ["", "", min_p(m, L0, f"{m}, random calibration, {cl}")]) + r"\\")
     true = ph[(ph.protocol == "loso") & (ph.tag == L0) & (ph.model == "eeg") & (ph.level == "window")]
     tshare = "/".join(f"{true[true.task == t].share_true_high.values[0]:.2f}" for t in ("val", "aro", "dom", "lik"))
     tex = r"""\begin{table}[h]
 \centering
-\caption{Leave-one-subject-out variants (trial-level balanced accuracy, mean over 22 participants). ``Own 40 trials'': every participant's EEG features z-scored with its own statistics over all 40 trials, without labels (transductive); ``source-pooled'': all participants z-scored with pooled statistics of the 17 training participants (no target data). Predicted high: share of test windows predicted ``high'' for valence/arousal/dominance/liking (observed share of high-rated trials: """ + tshare + r"""); epoch: median (interquartile range) of the selected epoch. Calibration rows re-normalise the trained primary model's target data with 10 random 28-trial subsets chosen without labels. No variant differs from the primary configuration, and late fusion does not differ from EEG-only under inductive normalisation (smallest $p_{\mathrm{BH}}=0.24$; same correction family as Supplementary Table~\ref{tab:s_sensitivity}).}
+\caption{Leave-one-subject-out variants (trial-level balanced accuracy, mean over 22 participants). ``Own 40 trials'': every participant's EEG features z-scored with its own statistics over all 40 trials, without labels (transductive); ``source-pooled'': all participants z-scored with pooled statistics of the 17 training participants (no target data). Predicted high: share of test windows predicted ``high'' for valence/arousal/dominance/liking (observed share of high-rated trials: """ + tshare + r"""); epoch: median (interquartile range) of the selected epoch. Calibration rows re-normalise the held-out participant of the trained primary EEG-only, early-fusion and late-fusion models with 10 random 28-trial subsets chosen without labels (mean over subsets). Inductive normalisation was run for the EEG-only, late-fusion and linear EEG models only, and the unweighted loss for the EEG-only model only. Last column: smallest $p_{\mathrm{BH}}$ over the five tasks for the comparison with the majority-class baseline (primary rows: family of Table~\ref{tab:main}; other rows: a separate family of 50 comparisons, two-sided Wilcoxon signed-rank tests, Benjamini-Hochberg corrected). No configuration differs from the baseline. No variant differs from its primary configuration, and late fusion does not differ from EEG-only under inductive normalisation (smallest $p_{\mathrm{BH}}=0.24$; correction family of Supplementary Table~\ref{tab:s_sensitivity}).}
 \label{tab:s_loso}
 \footnotesize
-\setlength{\tabcolsep}{1.8pt}
-\begin{tabular}{p{4.6cm}ccccccc}
+\setlength{\tabcolsep}{1.5pt}
+\begin{tabular}{p{4.3cm}cccccccc}
 \toprule
-Configuration & Val & Aro & Dom & Lik & Quad & Predicted high & Epoch \\
+Configuration & Val & Aro & Dom & Lik & Quad & Predicted high & Epoch & $p_{\mathrm{BH}}$ \\
 \midrule
 """ + "\n".join(lines) + r"""
 \bottomrule
@@ -256,7 +281,7 @@ def write_setting(P, out):
             r = x[(x.a == f"{fm}-eeg within") & (x.task == t)]
             if len(r):
                 r = r.iloc[0]
-                lines.append(f"{nm if t == 'val' else ''} & {TN[t]} & ${r['mean_diff']:.3f}$ (${r['ci_lo']:.3f}$, ${r['ci_hi']:.3f}$) & ${r['p_bh']:.3f}{star(r['p_bh'])}$\\\\")
+                lines.append(f"{nm if t == 'val' else ''} & {TN[t]} & ${r['mean_diff']:.3f}$ (${r['ci_lo']:.3f}$, ${r['ci_hi']:.3f}$) & ${fp(r['p_bh'])}{star(r['p_bh'])}$\\\\")
     tex = r"""\begin{table}[h]
 \centering
 \caption{Direct test of whether the fusion benefit differs between protocols. For each participant, the fusion-minus-EEG difference in trial-level balanced accuracy within participants minus the same difference under leave-one-subject-out; 22 participants, Wilcoxon signed-rank test, Benjamini-Hochberg corrected over the 10 comparisons. The two protocols differ in training data and model size, so this estimates the difference between the evaluated protocols, not a property of a single model.}
@@ -323,7 +348,7 @@ def write_probes(probes, out):
                 vn = {"raw": "Raw", "centred_train": "Centred (training trials)",
                       "centred_unlabelled": "Centred (all 40, unlabelled)"}[v]
                 nul = "--" if pd.isna(r.get("null_pooled_p95")) else f"${r['null_pooled_p95']:.3f}$"
-                pp = "--" if pd.isna(r.get("p_pooled")) else f"${r['p_pooled']:.3f}$"
+                pp = "--" if pd.isna(r.get("p_pooled")) else f"${fp(r['p_pooled'])}$"
                 lines.append(f"{TN[t] if k == 0 else ''} & {vn} & ${r['bacc_pooled']:.3f}$ & ${r['bacc_per_participant']:.3f}$ & {nul} & {pp}\\\\")
     c = pd.read_csv(pr / "P4_clip_identity.csv")
     tex = (r"""\begin{table}[h]
